@@ -1,0 +1,110 @@
+import yaml
+from pathlib import Path
+
+from lib.mention_utils import build_mentions_payload as _build_mentions_payload
+
+# push(...) requires TRUSTED: true in addon.yaml (this addon is marked trusted)
+
+_DATA_PATH = Path(__file__).parent / "mentions.yaml"
+_PENDING_PING_ARGS = {}
+
+
+def _load_group_ids(group_name):
+    with open(_DATA_PATH, "r", encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    return [str(uid) for uid in data.get(group_name, [])]
+
+
+def _extract_command_args(command_name: str):
+    injected_args = globals().get("args", None)
+    if injected_args is not None:
+        return str(injected_args).strip()
+
+    full_text = str(globals().get("text", "") or "").strip()
+    trigger_prefix = str(globals().get("commandPrefix", "") or "")
+    trigger = f"{trigger_prefix}{command_name}".strip()
+    if not full_text or not trigger:
+        return ""
+
+    if full_text.lower().startswith(trigger.lower()):
+        return full_text[len(trigger):].strip()
+    return ""
+
+
+def _mention_group(group_name, prefix_text: str = ""):
+    # Template: load a named list from mentions.yaml and build its GroupMe mentions payload.
+    # Add more mention types by adding a key to mentions.yaml and a hear(...) block that calls this.
+    user_ids = _load_group_ids(group_name)
+    return _build_mentions_payload(user_ids, group_name, prefix_text=prefix_text)
+
+
+def _send_group_mention(group_name: str):
+    key = (str(globals().get("userId", "") or ""), str(group_name))
+    args = _PENDING_PING_ARGS.pop(key, None)
+    if args is None:
+        args = _extract_command_args(group_name)
+    sender_name = str(globals().get("sender", "") or "")
+    if args:
+        prefix_text = f"{sender_name} Pinged saying:\n{args}"
+    else:
+        prefix_text = f"{sender_name} Pinged!"
+    push(_mention_group(group_name, prefix_text=prefix_text))
+
+
+def _remember_pending_ping_args(group_name: str):
+    key = (str(globals().get("userId", "") or ""), str(group_name))
+    _PENDING_PING_ARGS[key] = _extract_command_args(group_name)
+
+
+def _clear_pending_ping_args(group_name: str):
+    key = (str(globals().get("userId", "") or ""), str(group_name))
+    _PENDING_PING_ARGS.pop(key, None)
+
+
+hear("admins") -cmd {
+    _remember_pending_ping_args("admins")
+    reply("Are you sure you want to ping admins? (send yes/no as next message)")
+    wait(){
+        if _cga_msg_eq(recievedMsg, "yes") {
+            _send_group_mention("admins")
+        } else {
+            _clear_pending_ping_args("admins")
+            reply("Ping cancelled.")
+        }
+    }
+}
+
+hear("devs") -cmd {
+    _remember_pending_ping_args("devs")
+    reply("Are you sure you want to ping devs? (send yes/no as next message)")
+    wait(){
+        if _cga_msg_eq(recievedMsg, "yes") {
+            _send_group_mention("devs")
+        } else {
+            _clear_pending_ping_args("devs")
+            reply("Ping cancelled.")
+        }
+    }
+}
+"""
+hear("all") -cmd {
+    if hasRole("admin") {
+        group = pull("groups/{group_id}")
+        ids = [str(m["user_id"]) for m in group["members"]]
+        push(_build_mentions_payload(ids, "everyone"))
+    }
+}
+"""
+hear("test") -cmd {
+    _remember_pending_ping_args("test")
+    reply("Are you sure you want to ping test group? (send yes/no as next message)")
+    wait(){
+        if _cga_msg_eq(recievedMsg, "yes") {
+            _send_group_mention("test")
+        } else {
+            _clear_pending_ping_args("test")
+            reply("Ping cancelled.")
+        }
+    }
+}
+

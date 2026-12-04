@@ -1,0 +1,10 @@
+ADDON_NAME: Custom Mentions
+HELP_CATEGORY: Mentions
+ADDON_PREFIX: cm
+MAIN_FILE: custom_mentions.cga
+COMMAND_PREFIX: '@'
+TRUSTED: true
+
+HELP_COMMANDS:
+  '@admins': Mentions all admins in the group.
+  '@devs': Mentions all developers in the group.

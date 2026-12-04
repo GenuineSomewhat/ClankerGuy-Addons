@@ -1,0 +1,9 @@
+ADDON_NAME: Expressive Guy
+ADDON_PREFIX: expressive
+MAIN_FILE: expressive_guy.cga
+TRUSTED: true
+HELP_CATEGORY: ExpressiveGuy
+HELP_COMMANDS:
+  '!expressive on': Enable expressive profile updates (admins only).
+  '!expressive off': Disable expressive profiles and restore the default Clanker PFP (admins only).
+  '!expressive send': Send the emote once as an image (admins only).

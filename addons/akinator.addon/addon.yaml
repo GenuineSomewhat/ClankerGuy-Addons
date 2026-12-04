@@ -1,0 +1,9 @@
+ADDON_NAME: Akinator
+MAIN_FILE: akinator.cga
+TRUSTED: false
+HELP_CATEGORY: fun
+HELP_COMMANDS:
+  '!akinator': Start an Akinator character game. Use !yes, !no, !idk, !maybe, or !maybenot to answer.
+  '!akinator stop': Stop your active Akinator game.
+  '!back': Go back one Akinator question.
+  '!yes / !no / !idk / !maybe / !maybenot': Answer the active Akinator question.

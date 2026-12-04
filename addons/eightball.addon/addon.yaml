@@ -1,0 +1,6 @@
+ADDON_NAME: eightball
+ADDON_PREFIX: eb
+MAIN_FILE: eightball.cga
+HELP_CATEGORY: fun
+HELP_COMMANDS:
+  '?<question>': Ask the 8-Ball a question.

@@ -1,0 +1,338 @@
+"""Opt-in newsletters backed by a persistent, global subscriber list."""
+
+from contextlib import closing, contextmanager
+from pathlib import Path
+import os
+import re
+import sqlite3
+import tempfile
+
+import yaml
+
+from lib.mention_utils import build_mentions_payload
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
+_ROOT = Path(__file__).resolve().parents[2]
+_STORAGE = _ROOT / "storage"
+_DATA_PATH = _STORAGE / "newsletters.yaml"
+_LOCK_PATH = _STORAGE / "newsletters.lock"
+_LEGACY_DATABASE = _STORAGE / "newsletters.sqlite3"
+_MENTIONS = _ROOT / "addons" / "custom_mentions.addon" / "mentions.yaml"
+_NAME = re.compile(r"[a-zA-Z0-9_-]+", re.ASCII)
+_PENDING_DELETIONS = {}
+
+
+def _validate_store(data):
+    if not isinstance(data, dict):
+        raise ValueError("Newsletter storage must be a mapping")
+    normalized = {}
+    for raw_name, entry in data.items():
+        if not isinstance(raw_name, str) or not _NAME.fullmatch(raw_name):
+            raise ValueError(f"Invalid newsletter name in storage: {raw_name!r}")
+        name = raw_name.lower()
+        if name in normalized:
+            raise ValueError(f"Duplicate newsletter name in storage: {name}")
+        if not isinstance(entry, dict) or set(entry) != {"creator_id", "subscribers"}:
+            raise ValueError(f"Newsletter '{name}' must have creator_id and subscribers")
+        if entry["creator_id"] is None or not str(entry["creator_id"]).strip():
+            raise ValueError(f"Newsletter '{name}' has no creator ID")
+        if not isinstance(entry["subscribers"], dict):
+            raise ValueError(f"Newsletter '{name}' subscribers must be a mapping")
+        subscribers = {}
+        for raw_id, display_name in entry["subscribers"].items():
+            if raw_id is None or not str(raw_id).strip() or str(raw_id) in subscribers:
+                raise ValueError(f"Newsletter '{name}' has an invalid or duplicate subscriber ID")
+            if display_name is not None and not isinstance(display_name, str):
+                raise ValueError(f"Newsletter '{name}' subscriber names must be text")
+            subscribers[str(raw_id)] = display_name or ""
+        normalized[name] = {"creator_id": str(entry["creator_id"]), "subscribers": subscribers}
+    return normalized
+
+
+def _migrate_database():
+    if not _LEGACY_DATABASE.exists():
+        return {}
+    with closing(sqlite3.connect(_LEGACY_DATABASE.as_uri() + "?mode=ro", uri=True)) as connection:
+        connection.execute("BEGIN")
+        data = {
+            name: {"creator_id": creator_id, "subscribers": {}}
+            for name, creator_id in connection.execute("SELECT name, creator_id FROM newsletters")
+        }
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(subscribers)")}
+        name_column = "display_name" if "display_name" in columns else "NULL"
+        for name, user_id, display_name in connection.execute(
+            f"SELECT name, user_id, {name_column} FROM subscribers"
+        ):
+            if name not in data:
+                raise ValueError(f"Orphaned subscriber in newsletter '{name}'")
+            data[name]["subscribers"][str(user_id)] = display_name or ""
+    return _validate_store(data)
+
+
+def _write_store(data):
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=_STORAGE, delete=False) as file:
+            temporary_path = Path(file.name)
+            yaml.safe_dump(data, file, allow_unicode=True, sort_keys=True)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary_path, _DATA_PATH)
+    finally:
+        if temporary_path is not None and temporary_path.exists():
+            temporary_path.unlink()
+
+
+@contextmanager
+def _store(write=False):
+    _STORAGE.mkdir(parents=True, exist_ok=True)
+    with _LOCK_PATH.open("a+b") as lock:
+        if os.name == "nt":
+            lock.seek(0, os.SEEK_END)
+            if lock.tell() == 0:
+                lock.write(b"\0")
+                lock.flush()
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            if _DATA_PATH.exists():
+                with _DATA_PATH.open(encoding="utf-8") as file:
+                    data = _validate_store(yaml.safe_load(file))
+            else:
+                data = _migrate_database()
+                _write_store(data)
+            yield data
+            if write:
+                _write_store(data)
+        finally:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def _command_name(ctx, subcommand=None):
+    parts = ctx.text.strip().split()
+    if subcommand is not None:
+        if len(parts) != 3 or parts[1].lower() != subcommand:
+            return None
+        name = parts[2]
+    elif len(parts) == 2:
+        name = parts[1]
+    else:
+        return None
+    if not _NAME.fullmatch(name):
+        return None
+    return name.lower()
+
+
+def _reserved_names():
+    with _MENTIONS.open(encoding="utf-8") as file:
+        groups = yaml.safe_load(file) or {}
+    if not isinstance(groups, dict):
+        raise ValueError("Custom mention groups must be a mapping")
+    return {str(name).lower() for name in groups} | {"all"}
+
+
+def _create(ctx, reply):
+    if not ctx.is_admin:
+        reply("Only admins can create newsletters.")
+        return
+    name = _command_name(ctx)
+    if not name:
+        reply(f"Usage: {ctx.command_prefix}newsletter <single-word name>")
+        return
+    if name in _reserved_names():
+        reply(f"'{name}' is reserved for an existing mention group.")
+        return
+    with _store(write=True) as data:
+        created = name not in data
+        if created:
+            data[name] = {"creator_id": ctx.user_id, "subscribers": {}}
+    if created:
+        reply(f"Newsletter '{name}' created. Others can subscribe with {ctx.command_prefix}subscribe {name}.")
+    else:
+        reply(f"Newsletter '{name}' already exists.")
+
+
+def _subscribe(ctx, reply):
+    name = _command_name(ctx)
+    if not name:
+        reply(f"Usage: {ctx.command_prefix}subscribe <name>")
+        return
+    with _store(write=True) as data:
+        if name not in data:
+            reply(f"Newsletter '{name}' does not exist.")
+            return
+        subscribers = data[name]["subscribers"]
+        added = ctx.user_id not in subscribers
+        if added or ctx.sender.strip():
+            subscribers[ctx.user_id] = ctx.sender.strip()
+    if added:
+        reply(f"Subscribed to '{name}'.")
+    else:
+        reply(f"You're already subscribed to '{name}'.")
+
+
+def _unsubscribe(ctx, reply):
+    name = _command_name(ctx)
+    if not name:
+        reply(f"Usage: {ctx.command_prefix}unsubscribe <name>")
+        return
+    with _store(write=True) as data:
+        if name not in data:
+            reply(f"Newsletter '{name}' does not exist.")
+            return
+        subscribers = data[name]["subscribers"]
+        removed = ctx.user_id in subscribers
+        if removed:
+            del subscribers[ctx.user_id]
+    if removed:
+        reply(f"Unsubscribed from '{name}'.")
+    else:
+        reply(f"You're not subscribed to '{name}'.")
+
+
+def _creator_newsletter(ctx, reply, command, data, subcommand=None):
+    name = _command_name(ctx, subcommand)
+    if not name:
+        reply(f"Usage: {ctx.command_prefix}{command} <name>")
+        return None
+    newsletter = data.get(name)
+    if not newsletter:
+        reply(f"Newsletter '{name}' does not exist.")
+        return None
+    if newsletter["creator_id"] != ctx.user_id:
+        reply(f"Only the creator of '{name}' can use this command.")
+        return None
+    return name
+
+
+def _members(ctx, reply, pull):
+    with _store() as data:
+        name = _creator_newsletter(ctx, reply, "subscribers", data)
+        if name is None:
+            return
+        subscribers = sorted(data[name]["subscribers"].items())
+    if not subscribers:
+        reply(f"Newsletter '{name}' has no subscribers.")
+        return
+
+    names = {}
+    lookup_failed = False
+    if any(not display_name for _, display_name in subscribers):
+        group_id = ctx.data.get("group_id")
+        try:
+            group = pull(f"groups/{group_id}" if group_id else "groups/{group_id}")
+        except RuntimeError:
+            lookup_failed = True
+        else:
+            if isinstance(group, dict) and isinstance(group.get("members"), list):
+                names = {
+                    str(member["user_id"]): str(member.get("nickname") or "")
+                    for member in group["members"]
+                    if isinstance(member, dict) and member.get("user_id")
+                }
+            else:
+                lookup_failed = True
+    lines = [f"Members of '{name}' ({len(subscribers)}):"]
+    lines.extend(f"- {display_name or names.get(user_id) or user_id}" for user_id, display_name in subscribers)
+    if lookup_failed:
+        lines.append("Some names could not be looked up; user IDs are shown where unavailable.")
+    reply("\n".join(lines))
+
+
+def _prepare_delete(ctx, reply):
+    with _store() as data:
+        name = _creator_newsletter(ctx, reply, "newsletter del", data, subcommand="del")
+    if name is None:
+        return False
+    location = (ctx.data.get("group_id"), ctx.data.get("subgroup_id"))
+    _PENDING_DELETIONS[ctx.user_id] = (name, location)
+    reply(f"Delete newsletter '{name}' and all its subscriptions? Reply yes or no.")
+    return True
+
+
+def _confirm_delete(ctx, reply):
+    pending = _PENDING_DELETIONS.pop(ctx.user_id)
+    name, location = pending
+    if (ctx.data.get("group_id"), ctx.data.get("subgroup_id")) != location:
+        reply(f"Deletion of '{name}' cancelled: confirmation must be sent in the same chat.")
+        return
+    if ctx.text.strip().lower() != "yes":
+        reply(f"Deletion of '{name}' cancelled.")
+        return
+    with _store(write=True) as data:
+        newsletter = data.get(name)
+        if not newsletter or newsletter["creator_id"] != ctx.user_id:
+            reply(f"Newsletter '{name}' no longer exists or you are not its creator.")
+            return
+        del data[name]
+    reply(f"Newsletter '{name}' and its subscriptions were deleted.")
+
+
+def _ping(ctx, reply, push):
+    text = ctx.text.strip()
+    if not text.startswith("@"):
+        return False
+    parts = text[1:].split(maxsplit=1)
+    if not parts or not _NAME.fullmatch(parts[0]):
+        return False
+    name = parts[0].lower()
+    with _store() as data:
+        newsletter = data.get(name)
+        if not newsletter:
+            return False
+        if newsletter["creator_id"] != ctx.user_id:
+            reply(f"Only the creator of '{name}' can send its alerts.")
+            return True
+        subscribers = sorted(newsletter["subscribers"])
+    if not subscribers:
+        reply(f"Newsletter '{name}' has no subscribers.")
+        return True
+    payload = build_mentions_payload(subscribers, name)
+    message = parts[1].strip() if len(parts) > 1 else ""
+    payload["text"] += f"\n\n{ctx.sender} ({name})" + (f": {message}" if message else "")
+    push(payload)
+    return True
+
+
+with _store():
+    pass
+
+hear("newsletter") -cmd {
+    if len(text.strip().split()) > 1 and text.strip().split()[1].lower() == "del" {
+        if _prepare_delete(ctx, reply) {
+            wait() {
+                _confirm_delete(ctx, reply)
+            }
+        }
+    } else {
+        _create(ctx, reply)
+    }
+}
+
+hear("subscribe") -cmd {
+    _subscribe(ctx, reply)
+}
+
+hear("unsubscribe") -cmd {
+    _unsubscribe(ctx, reply)
+}
+
+hear("subscribers") -cmd {
+    _members(ctx, reply, pull)
+}
+
+hear("@") {
+    if not _ping(ctx, reply, push) {
+        passThrough()
+    }
+}

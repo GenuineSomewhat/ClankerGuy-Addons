@@ -1,0 +1,8 @@
+import random as rand
+
+hear("testaddon") -cmd {
+    reply("hello world"),
+    print("addon called!"),
+    reply(rand.randint(1, 10)),
+    print("rand also works!")
+}

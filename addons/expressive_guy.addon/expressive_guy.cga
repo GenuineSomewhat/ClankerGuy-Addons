@@ -1,0 +1,136 @@
+"""Layered profile expressions, applied after successful bot replies."""
+
+from hashlib import sha256
+from pathlib import Path
+import threading
+
+import yaml
+
+from lib.emote_renderer import EmotePack
+
+_ROOT = Path(__file__).resolve().parents[2]
+_SETTINGS_PATH = Path(__file__).with_name("settings.yaml")
+with _SETTINGS_PATH.open(encoding="utf-8") as file:
+    _SETTINGS = yaml.safe_load(file)
+if not isinstance(_SETTINGS, dict) or not isinstance(_SETTINGS.get("emote_pack"), str):
+    raise ValueError("Expressive Guy settings must specify an emote_pack")
+_PACK_NAME = _SETTINGS["emote_pack"]
+if (
+    not _PACK_NAME.endswith(".emote") or _PACK_NAME == ".emote"
+    or Path(_PACK_NAME).name != _PACK_NAME or "\\" in _PACK_NAME
+):
+    raise ValueError("emote_pack must be a pack directory name ending in .emote")
+_PACKS_DIR = (_ROOT / "emotes").resolve()
+_PACK_DIR = (_PACKS_DIR / _PACK_NAME).resolve()
+if _PACK_DIR.parent != _PACKS_DIR:
+    raise ValueError("emote_pack must be inside the emotes directory")
+_PACK = EmotePack(_PACK_DIR)
+_STATE_PATH = _ROOT / "storage" / "expressive_guy.yaml"
+_CACHE_DIR = _ROOT / "storage" / "expressive_guy"
+_LOCK = threading.RLock()
+_RENDER_CACHE = {}
+_LAST_APPLIED = None
+
+
+def _load_state():
+    if not _STATE_PATH.exists():
+        return {"enabled": True, "selection": {"faces": _PACK.default}, "pack": _PACK_NAME}
+    with _STATE_PATH.open(encoding="utf-8") as file:
+        state = yaml.safe_load(file)
+    if (
+        not isinstance(state, dict) or set(state) not in (
+            {"enabled", "selection"}, {"enabled", "selection", "pack"}
+        )
+        or not isinstance(state["enabled"], bool)
+        or not isinstance(state["selection"], dict)
+        or not all(isinstance(key, str) and isinstance(value, str) for key, value in state["selection"].items())
+        or ("pack" in state and not isinstance(state["pack"], str))
+    ):
+        raise ValueError("Invalid Expressive Guy state")
+    if state.get("pack", "base.emote") != _PACK_NAME:
+        state["selection"] = {"faces": _PACK.default}
+        state["pack"] = _PACK_NAME
+        _PACK.validate_selection(state["selection"])
+        _store_state(state)
+    state["pack"] = _PACK_NAME
+    _PACK.validate_selection(state["selection"])
+    return state
+
+
+def _store_state(state):
+    _STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temporary = _STATE_PATH.with_suffix(".yaml.tmp")
+    try:
+        temporary.write_text(yaml.safe_dump(state, sort_keys=True), encoding="utf-8")
+        temporary.replace(_STATE_PATH)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+_STATE = _load_state()
+
+
+def _render_current():
+    key = tuple(sorted(_STATE["selection"].items()))
+    if key not in _RENDER_CACHE:
+        _RENDER_CACHE[key] = _PACK.render(_STATE["selection"])
+    return _RENDER_CACHE[key]
+
+
+def _write_image(rendered):
+    _CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    path = _CACHE_DIR / f"profile{rendered.suffix}"
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    try:
+        temporary.write_bytes(rendered.data)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return path
+
+
+def _handle_command(arguments, is_admin, send_reply, update_profile, prefix):
+    global _STATE, _LAST_APPLIED
+    if not is_admin:
+        send_reply("Only admins can use Expressive Guy commands.")
+        return
+    action = arguments.strip().lower()
+    with _LOCK:
+        if action == "send":
+            send_reply("Expressive Guy", str(_write_image(_render_current())))
+        elif action in {"on", "off"}:
+            state = {"enabled": action == "on", "selection": dict(_STATE["selection"]), "pack": _PACK_NAME}
+            _store_state(state)
+            _STATE = state
+            _LAST_APPLIED = None
+            send_reply(f"Expressive Guy is {action}.")
+            _apply_profile(update_profile)
+        else:
+            send_reply(f"Use {prefix}expressive on|off|send.")
+
+
+def _apply_profile(update_profile):
+    global _LAST_APPLIED
+    with _LOCK:
+        if _STATE["enabled"]:
+            rendered = _render_current()
+            digest = sha256(rendered.data).hexdigest()
+            if digest == _LAST_APPLIED:
+                return
+            path = _write_image(rendered)
+        else:
+            path = _ROOT / "ClankerPFP.png"
+            digest = sha256(path.read_bytes()).hexdigest()
+            if digest == _LAST_APPLIED:
+                return
+        update_profile(str(path), "profile")
+        _LAST_APPLIED = digest
+
+
+hear("expressive") -cmd {
+    _handle_command(args, isAdmin, reply, update, commandPrefix)
+}
+
+hear("") -reply {
+    _apply_profile(update)
+}

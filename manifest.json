@@ -1,0 +1,26 @@
+{
+  "addons": {
+    "akinator.addon": {
+      "digest": "ca67d0eb3fd9ba09a372b76489c12b91dc59ffaa654f339d9cdcb619a2bd8bcc"
+    },
+    "custom_mentions.addon": {
+      "digest": "7cc59b256538e5b44df53e8b9f2d1febc153fe6872e62b7c5c48a7151bad785d"
+    },
+    "eightball.addon": {
+      "digest": "76c83693408552f675a81660e5e58a808b4031384cab3aa451cad568d4b63522"
+    },
+    "expressive_guy.addon": {
+      "digest": "a6f2466bf87594687417208125e483de37bfbb30048eaa6189afeb2ff8436053"
+    },
+    "game_modes.addon": {
+      "digest": "9aaba1ee8e1c6bb8364dcf8eda7ab3dc414043f2bd0cfb823e9f4f2bf60d3558"
+    },
+    "newsletters.addon": {
+      "digest": "d072c29da5a4d8c5885ba8888ea9828fba4f535ed441c53f4afb3acb3ac637f7"
+    },
+    "testaddon.addon": {
+      "digest": "bb42ed048e3daec623be490ce734024f71fd58c9ad5cf27c8d21e1998ad4b146"
+    }
+  },
+  "manifest_version": 1
+}

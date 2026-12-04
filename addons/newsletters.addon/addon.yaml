@@ -1,0 +1,14 @@
+ADDON_NAME: Newsletters
+ADDON_PREFIX: newsletter
+MAIN_FILE: newsletters.cga
+TRUSTED: true
+REQUIRES:
+  - Custom Mentions
+HELP_CATEGORY: Newsletters
+HELP_COMMANDS:
+  '!newsletter <name>': Create a newsletter (admins only).
+  '!subscribe <name>': Subscribe to a newsletter.
+  '!unsubscribe <name>': Unsubscribe from a newsletter.
+  '!subscribers <name>': Show subscribers (creator only; visible in chat).
+  '!newsletter del <name>': Delete a newsletter after confirmation (creator only).
+  '@<name> [message]': Send a newsletter alert (creator only).

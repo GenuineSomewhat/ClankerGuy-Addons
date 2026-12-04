@@ -1,0 +1,231 @@
+"""Akinator game integration in CGA."""
+
+import threading
+
+Akinator = None
+_IMPORT_ERROR_TEXT = ""
+
+SESSION_TIMEOUT_SECONDS = 300
+
+
+class _GameSession:
+    def __init__(self, client, sender_name, reply_fn):
+        self.client = client
+        self.sender = str(sender_name or "")
+        self.reply = reply_fn
+        self.timer = None
+        self.lock = threading.RLock()
+
+
+_sessions = {}
+_sessions_lock = threading.RLock()
+
+
+def _dependency_message():
+    detail = f" ({_IMPORT_ERROR_TEXT})" if _IMPORT_ERROR_TEXT else ""
+    return (
+        "Akinator's Python library could not be loaded"
+        f"{detail}. Restart the bot after installing the addon dependency."
+    )
+
+
+def _load_akinator():
+    global Akinator, _IMPORT_ERROR_TEXT
+    if Akinator is not None:
+        return Akinator
+
+    try:
+        module = __import__("akinator", fromlist=["Akinator"])
+        Akinator = getattr(module, "Akinator")
+        _IMPORT_ERROR_TEXT = ""
+        return Akinator
+    except Exception as exc:
+        _IMPORT_ERROR_TEXT = str(exc)
+        return None
+
+
+def _cancel_session(user_id):
+    key = str(user_id)
+    with _sessions_lock:
+        session = _sessions.pop(key, None)
+    if session and session.timer:
+        session.timer.cancel()
+    return session
+
+
+def _expire_session(user_id, session):
+    key = str(user_id)
+    with _sessions_lock:
+        if _sessions.get(key) is not session:
+            return
+        _sessions.pop(key, None)
+    session.timer = None
+    session.reply("Your Akinator game timed out because nobody answered.")
+
+
+def _install_timeout(user_id, session):
+    if session.timer:
+        session.timer.cancel()
+    timer = threading.Timer(SESSION_TIMEOUT_SECONDS, _expire_session, args=(str(user_id), session))
+    timer.daemon = True
+    session.timer = timer
+    timer.start()
+
+
+def _reply_question(reply_fn, client, prefix=""):
+    if client.finished:
+        return
+
+    if client.win:
+        message = (
+            f"{prefix}I think your character is: {client.name_proposition}\n"
+            f"{client.description_proposition or 'No description available.'}\n"
+            "Reply !yes if I am right, or !no if I should keep guessing."
+        )
+        reply_fn(message, client.photo)
+        return
+
+    message = (
+        f"{prefix}{client.question}\n"
+        "Answer with !yes, !no, !idk, !maybe, or !maybenot."
+    )
+    reply_fn(message)
+
+
+def _start_game(user_id, sender_name, reply_fn):
+    akinator_type = _load_akinator()
+    if akinator_type is None:
+        reply_fn(_dependency_message())
+        return
+
+    _cancel_session(user_id)
+    reply_fn("Starting Akinator... give me a moment to connect to the question database.")
+
+    try:
+        client = akinator_type()
+        client.start_game(language="en", theme="c")
+        session = _GameSession(client=client, sender_name=sender_name, reply_fn=reply_fn)
+        with _sessions_lock:
+            _sessions[str(user_id)] = session
+        _install_timeout(user_id, session)
+        _reply_question(reply_fn, client, prefix=f"{sender_name}, your game has started!\n")
+    except Exception as exc:
+        reply_fn("Akinator is installed, but its question service is unavailable right now. Please try again later.")
+        print(f"Akinator startup failed: {type(exc).__name__}: {exc}")
+
+
+def _answer_core(user_id, answer):
+    key = str(user_id)
+    with _sessions_lock:
+        session = _sessions.get(key)
+
+    if session is None:
+        return
+
+    with session.lock:
+        try:
+            session.client.answer(answer)
+            if session.client.finished:
+                _cancel_session(key)
+                if session.client.win and session.client.name_proposition:
+                    session.reply(f"Game complete. My final answer is {session.client.name_proposition}!")
+                else:
+                    session.reply("You defeated me. I could not identify that character!")
+                return
+
+            _install_timeout(key, session)
+            _reply_question(session.reply, session.client)
+        except Exception:
+            session.reply("Akinator could not process that answer. Try again or use !akinator to restart.")
+
+
+def _handle_answer(user_id, answer):
+    with _sessions_lock:
+        has_session = str(user_id) in _sessions
+    if not has_session:
+        return False
+
+    threading.Thread(target=_answer_core, args=(str(user_id), answer), daemon=True).start()
+    return True
+
+
+def _back_core(user_id):
+    key = str(user_id)
+    with _sessions_lock:
+        session = _sessions.get(key)
+
+    if session is None:
+        return
+
+    with session.lock:
+        try:
+            session.client.back()
+            _install_timeout(key, session)
+            _reply_question(session.reply, session.client, prefix="Going back one question.\n")
+        except Exception:
+            session.reply("I cannot go back any further.")
+
+
+def _handle_back(user_id):
+    with _sessions_lock:
+        has_session = str(user_id) in _sessions
+    if not has_session:
+        return False
+
+    threading.Thread(target=_back_core, args=(str(user_id),), daemon=True).start()
+    return True
+
+
+def _stop_game(user_id, reply_fn):
+    if _cancel_session(str(user_id)) is None:
+        return False
+    reply_fn("Your Akinator game has been stopped.")
+    return True
+
+
+hear("akinator") -cmd {
+    action = str(args or "").strip().lower()
+    if action in ("stop", "cancel", "end") {
+        if not _stop_game(str(userId), reply) {
+            reply("You do not have an active Akinator game.")
+        }
+    } else {
+        threading.Thread(target=_start_game, args=(str(userId), str(sender), reply), daemon=True).start()
+    }
+}
+
+hear("yes") -cmd {
+    if not _handle_answer(str(userId), "yes") {
+        passThrough()
+    }
+}
+
+hear("no") -cmd {
+    if not _handle_answer(str(userId), "no") {
+        passThrough()
+    }
+}
+
+hear("idk") -cmd {
+    if not _handle_answer(str(userId), "idk") {
+        passThrough()
+    }
+}
+
+hear("maybe") -cmd {
+    if not _handle_answer(str(userId), "probably") {
+        passThrough()
+    }
+}
+
+hear("maybenot") -cmd {
+    if not _handle_answer(str(userId), "probably not") {
+        passThrough()
+    }
+}
+
+hear("back") -cmd {
+    if not _handle_back(str(userId)) {
+        passThrough()
+    }
+}

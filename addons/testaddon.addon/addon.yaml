@@ -1,0 +1,4 @@
+ADDON_NAME: TestAddon
+HELP_CATEGORY: TestAddon
+ADDON_PREFIX: tst
+MAIN_FILE: testaddon.cga

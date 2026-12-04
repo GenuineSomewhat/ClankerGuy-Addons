@@ -1,0 +1,530 @@
+import os
+import threading
+from typing import Any, Dict, Optional
+
+import lib.gun_game as gg
+import lib.plane_game as pg
+
+
+def _is_admin_allowed() -> bool:
+    return bool(hasRole("Admin")) or not bool(os.getenv("ACCESS_TOKEN"))
+
+
+def _parse_planegame_mode(text_lower: str):
+    parts = text_lower.strip().split()
+    use_hard_mode = len(parts) >= 2 and parts[1] == "hard"
+    if use_hard_mode:
+        raw_cat = parts[2] if len(parts) >= 3 else "mixed"
+    else:
+        raw_cat = parts[1] if len(parts) >= 2 else "mixed"
+    return use_hard_mode, raw_cat
+
+
+def _reply_with_ping(message: str, target_name: str, target_user_id: str, image_url: Optional[str] = None) -> None:
+    uid = str(target_user_id or "").strip()
+    marker_name = str(target_name or "user").strip() or "user"
+    if not uid:
+        reply(message, image_url)
+        return
+
+    marker = f"@{marker_name}"
+    payload = {
+        "text": f"{marker} {message}",
+        "attachments": [
+            {
+                "type": "mentions",
+                "user_ids": [uid],
+                "loci": [[0, len(marker)]],
+            }
+        ],
+    }
+    if image_url:
+        payload["attachments"].append({"type": "image", "url": image_url})
+
+    try:
+        push(payload)
+    except Exception:
+        # Fallback keeps gameplay flowing even if mention payload send fails.
+        reply(message, image_url)
+
+
+def _start_plane_game(*, use_hard_mode: bool, raw_cat: str, refresh_suffix: str = "", refresh_mode: bool = False) -> None:
+    try:
+        if use_hard_mode:
+            category_key = raw_cat if raw_cat in pg.PLANE_GAME_CATEGORIES else "mixed"
+            if raw_cat not in pg.PLANE_GAME_CATEGORIES:
+                reply(f"Unknown hard category '{raw_cat}'. Falling back to mixed.")
+            cat_label = pg.PLANE_GAME_CATEGORIES[category_key]["label"] + " (Hard)"
+            pool_key = category_key
+
+            with pg.plane_game_lock:
+                if pool_key in pg.plane_game_pools:
+                    del pg.plane_game_pools[pool_key]
+
+            min_pool_size = int(pg.PLANE_GAME_CATEGORIES[category_key].get("min_pool_size", pg.PLANE_GAME_MIN_POOL_SIZE))
+            reply(f"Loading hard mode '{cat_label}' from Wikidata... (this may take 10-30s)")
+            if not pg.ensure_plane_game_pool(min_pool_size, pool_key):
+                reply(f"Couldn't start hard plane game ({cat_label}): failed to fetch enough entries from Wikidata.{refresh_suffix}")
+                return
+
+            with pg.plane_game_lock:
+                first_round = pg._pick_plane_round_locked(category_key=pool_key)
+        else:
+            preset_key = raw_cat if raw_cat in pg.PRESET_PLANES else "mixed"
+            if raw_cat not in pg.PRESET_PLANES:
+                reply(
+                    f"Unknown category '{raw_cat}'. Use {commandPrefix}planegame categories to see options. Defaulting to popular mix."
+                )
+            cat_label = pg.PRESET_CATEGORY_LABELS.get(preset_key, "Popular Mix")
+            pool_key = f"preset_{preset_key}"
+
+            with pg.plane_game_lock:
+                existing_pool = pg.plane_game_pools.get(pool_key, [])
+                if len(existing_pool) < 10 and pool_key in pg.plane_game_pools:
+                    del pg.plane_game_pools[pool_key]
+
+            reply(f"Loading '{cat_label}' plane game...")
+            if not pg.ensure_preset_plane_game_pool(10, preset_key):
+                reply(f"Couldn't start plane game ({cat_label}): failed to fetch plane images.{refresh_suffix}")
+                return
+
+            with pg.plane_game_lock:
+                first_round = pg._pick_plane_round_locked(category_key=pool_key)
+
+        if not first_round:
+            reply(f"Couldn't start plane game: no valid entries found.{refresh_suffix}")
+            return
+
+        first_image_url = str(first_round.get("image_url", "")).strip()
+        first_answer_display = str(first_round.get("answer_display", "")).strip()
+        first_answers = first_round.get("answers") if isinstance(first_round.get("answers"), list) else []
+        if not first_image_url or not first_answer_display or not first_answers:
+            reply(f"Couldn't start plane game: round data was invalid.{refresh_suffix}")
+            return
+
+        with pg.plane_game_lock:
+            pg.airplane_game_state.clear()
+            pg.airplane_game_state.update(
+                {
+                    "active": True,
+                    "total_rounds": 10,
+                    "current_round": 1,
+                    "category_key": pool_key,
+                    "mode": "hard" if use_hard_mode else "preset",
+                    "session_scores": {},
+                    "used_round_keys": {(first_image_url, first_answer_display)},
+                    "answer_display": first_answer_display,
+                    "answers": first_answers,
+                    "image_url": first_image_url,
+                }
+            )
+
+        if refresh_mode:
+            intro = (
+                f"Plane game restarted!{refresh_suffix}\n"
+                f"{cat_label} (10 rounds)\n"
+                "Round 1/10: First to name the aircraft wins the round!"
+            )
+        else:
+            intro = f"Plane game started! {cat_label} (10 rounds)\nRound 1/10: First to name the aircraft wins the round!"
+        reply(intro, first_image_url)
+    except Exception as exc:
+        reply(f"Game error: {exc}")
+
+
+def _start_gun_game(*, refresh_suffix: str = "", refresh_mode: bool = False) -> None:
+    try:
+        with gg.gun_game_lock:
+            if len(gg.gun_game_pool) < 10:
+                gg.gun_game_pool = []
+
+        reply("Loading gun game... grabbing images from Wikipedia.")
+        if not gg.ensure_gun_game_pool(10):
+            reply(f"Couldn't start gun game: failed to fetch enough gun images.{refresh_suffix}")
+            return
+
+        with gg.gun_game_lock:
+            first_round = gg._pick_gun_round_locked()
+
+        if not first_round:
+            reply(f"Couldn't start gun game: no valid entries found.{refresh_suffix}")
+            return
+
+        first_image_url = str(first_round.get("image_url", "")).strip()
+        first_answer_display = str(first_round.get("answer_display", "")).strip()
+        first_answers = first_round.get("answers") if isinstance(first_round.get("answers"), list) else []
+        if not first_image_url or not first_answer_display or not first_answers:
+            reply(f"Couldn't start gun game: round data was invalid.{refresh_suffix}")
+            return
+
+        with gg.gun_game_lock:
+            gg.gun_game_state.clear()
+            gg.gun_game_state.update(
+                {
+                    "active": True,
+                    "total_rounds": 10,
+                    "current_round": 1,
+                    "session_scores": {},
+                    "used_round_keys": {(first_image_url, first_answer_display)},
+                    "answer_display": first_answer_display,
+                    "answers": first_answers,
+                    "image_url": first_image_url,
+                }
+            )
+
+        if refresh_mode:
+            intro = (
+                f"Gun game restarted!{refresh_suffix}\n"
+                "Gun Game (10 rounds)\n"
+                "Round 1/10: First to name the gun wins the round!"
+            )
+        else:
+            intro = "Gun Game started! (10 rounds)\nRound 1/10: First to correctly name the firearm wins the round!"
+        reply(intro, first_image_url)
+    except Exception as exc:
+        reply(f"Error starting gun game: {exc}")
+
+
+def _handle_plane_guess(text: str) -> bool:
+    outcome: Optional[Dict[str, Any]] = None
+    uid = str(userId or "")
+    sender_name = str(sender or "")
+    with pg.plane_game_lock:
+        if pg.airplane_game_state.get("active") and uid:
+            valid_answers = set(pg.airplane_game_state.get("answers", []))
+            if valid_answers and pg.is_plane_guess_correct(text, valid_answers):
+                total_rounds = int(pg.airplane_game_state.get("total_rounds", 10))
+                current_round = int(pg.airplane_game_state.get("current_round", 1))
+                answer_display = str(pg.airplane_game_state.get("answer_display", "Unknown"))
+
+                total_entry = pg.airplane_game_winners.setdefault(uid, {"name": sender_name, "wins": 0})
+                total_entry["name"] = sender_name
+                total_entry["wins"] = int(total_entry.get("wins", 0)) + 1
+
+                session_scores = pg.airplane_game_state.setdefault("session_scores", {})
+                session_entry = session_scores.setdefault(uid, {"name": sender_name, "wins": 0})
+                session_entry["name"] = sender_name
+                session_entry["wins"] = int(session_entry.get("wins", 0)) + 1
+                player_total = int(total_entry["wins"])
+
+                if current_round >= total_rounds:
+                    final_scores = {
+                        k: {"name": str(v.get("name", "Unknown")), "wins": int(v.get("wins", 0))}
+                        for k, v in session_scores.items()
+                    }
+                    pg.airplane_game_state.clear()
+                    pg.airplane_game_state["active"] = False
+                    outcome = {
+                        "kind": "complete",
+                        "winner_name": sender_name,
+                        "winner_id": uid,
+                        "answer": answer_display,
+                        "player_total": player_total,
+                        "session_scores": final_scores,
+                    }
+                else:
+                    used_round_keys = pg.airplane_game_state.setdefault("used_round_keys", set())
+                    active_category = pg.airplane_game_state.get("category_key", "mixed")
+                    next_round_data = pg._pick_plane_round_locked(used_round_keys, category_key=active_category)
+                    if not next_round_data:
+                        pg.airplane_game_state.clear()
+                        pg.airplane_game_state["active"] = False
+                        outcome = {
+                            "kind": "error",
+                            "winner_name": sender_name,
+                            "winner_id": uid,
+                            "answer": answer_display,
+                            "player_total": player_total,
+                        }
+                    else:
+                        used_round_keys.add((next_round_data["image_url"], next_round_data["answer_display"]))
+                        next_round = current_round + 1
+                        pg.airplane_game_state.update(
+                            {
+                                "active": True,
+                                "total_rounds": total_rounds,
+                                "current_round": next_round,
+                                "session_scores": session_scores,
+                                "used_round_keys": used_round_keys,
+                                "answer_display": next_round_data["answer_display"],
+                                "answers": next_round_data["answers"],
+                                "image_url": next_round_data["image_url"],
+                            }
+                        )
+                        outcome = {
+                            "kind": "next",
+                            "winner_name": sender_name,
+                            "winner_id": uid,
+                            "answer": answer_display,
+                            "player_total": player_total,
+                            "next_round": next_round,
+                            "total_rounds": total_rounds,
+                            "next_image_url": next_round_data["image_url"],
+                        }
+
+    if not outcome:
+        return False
+
+    _reply_with_ping(
+        f"got it first! Correct model: {outcome['answer']} (Total plane wins: {outcome['player_total']})",
+        outcome["winner_name"],
+        outcome["winner_id"],
+    )
+    if outcome["kind"] == "next":
+        reply(
+            f"Round {outcome['next_round']}/{outcome['total_rounds']}: First correct model answer wins.",
+            outcome["next_image_url"],
+        )
+    elif outcome["kind"] == "complete":
+        final_lines = pg._format_plane_scores(outcome["session_scores"], "Plane Game Final Scores (10 rounds)")
+        reply("Plane game complete!\n" + "\n".join(final_lines))
+    else:
+        reply("Plane game ended early because no additional valid plane entries were available.")
+    return True
+
+
+def _handle_gun_guess(text: str) -> bool:
+    outcome: Optional[Dict[str, Any]] = None
+    uid = str(userId or "")
+    sender_name = str(sender or "")
+    with gg.gun_game_lock:
+        if gg.gun_game_state.get("active") and uid:
+            valid_answers = set(gg.gun_game_state.get("answers", []))
+            if valid_answers and gg.is_gun_guess_correct(text, valid_answers):
+                total_rounds = int(gg.gun_game_state.get("total_rounds", 10))
+                current_round = int(gg.gun_game_state.get("current_round", 1))
+                answer_display = str(gg.gun_game_state.get("answer_display", "Unknown"))
+
+                total_entry = gg.gun_game_winners.setdefault(uid, {"name": sender_name, "wins": 0})
+                total_entry["name"] = sender_name
+                total_entry["wins"] = int(total_entry.get("wins", 0)) + 1
+
+                session_scores = gg.gun_game_state.setdefault("session_scores", {})
+                session_entry = session_scores.setdefault(uid, {"name": sender_name, "wins": 0})
+                session_entry["name"] = sender_name
+                session_entry["wins"] = int(session_entry.get("wins", 0)) + 1
+                player_total = int(total_entry["wins"])
+
+                if current_round >= total_rounds:
+                    final_scores = {
+                        k: {"name": str(v.get("name", "Unknown")), "wins": int(v.get("wins", 0))}
+                        for k, v in session_scores.items()
+                    }
+                    gg.gun_game_state.clear()
+                    gg.gun_game_state["active"] = False
+                    outcome = {
+                        "kind": "complete",
+                        "winner_name": sender_name,
+                        "winner_id": uid,
+                        "answer": answer_display,
+                        "player_total": player_total,
+                        "session_scores": final_scores,
+                    }
+                else:
+                    used_keys = gg.gun_game_state.setdefault("used_round_keys", set())
+                    next_round_data = gg._pick_gun_round_locked(used_keys)
+                    if not next_round_data:
+                        gg.gun_game_state.clear()
+                        gg.gun_game_state["active"] = False
+                        outcome = {
+                            "kind": "error",
+                            "winner_name": sender_name,
+                            "winner_id": uid,
+                            "answer": answer_display,
+                            "player_total": player_total,
+                        }
+                    else:
+                        used_keys.add((next_round_data["image_url"], next_round_data["answer_display"]))
+                        next_round = current_round + 1
+                        gg.gun_game_state.update(
+                            {
+                                "active": True,
+                                "total_rounds": total_rounds,
+                                "current_round": next_round,
+                                "session_scores": session_scores,
+                                "used_round_keys": used_keys,
+                                "answer_display": next_round_data["answer_display"],
+                                "answers": next_round_data["answers"],
+                                "image_url": next_round_data["image_url"],
+                            }
+                        )
+                        outcome = {
+                            "kind": "next",
+                            "winner_name": sender_name,
+                            "winner_id": uid,
+                            "answer": answer_display,
+                            "player_total": player_total,
+                            "next_round": next_round,
+                            "total_rounds": total_rounds,
+                            "next_image_url": next_round_data["image_url"],
+                        }
+
+    if not outcome:
+        return False
+
+    _reply_with_ping(
+        f"got it! Correct answer: {outcome['answer']} (Total gun wins: {outcome['player_total']})",
+        outcome["winner_name"],
+        outcome["winner_id"],
+    )
+    if outcome["kind"] == "next":
+        reply(
+            f"Round {outcome['next_round']}/{outcome['total_rounds']}: First to name the firearm wins!",
+            outcome["next_image_url"],
+        )
+    elif outcome["kind"] == "complete":
+        final_lines = gg._format_gun_scores(outcome["session_scores"], "Gun Game Final Scores (10 rounds)")
+        reply("Gun game complete!\n" + "\n".join(final_lines))
+    else:
+        reply("Gun game ended early because no additional valid gun entries were available.")
+    return True
+
+
+def _on_planegame() -> None:
+    text_lower = str(text or "").strip().lower()
+    cmd_prefix = str(commandPrefix or "")
+    sender_name = str(sender or "")
+    sender_id = str(userId or "")
+    if not _is_admin_allowed():
+        _reply_with_ping(f"Only admins can use {cmd_prefix}planegame", sender_name, sender_id)
+        return
+
+    parts = text_lower.split()
+    if len(parts) >= 2 and parts[1] == "categories":
+        preset_lines = ["PRESET modes (fast, curated):"]
+        for key, label in pg.PRESET_CATEGORY_LABELS.items():
+            preset_lines.append(f"  {cmd_prefix}planegame {key} - {label}")
+        hard_lines = ["", "HARD modes (Wikidata dynamic, slower):"]
+        for key, cat in pg.PLANE_GAME_CATEGORIES.items():
+            hard_lines.append(
+                f"  {cmd_prefix}planegame hard {key} - {cat['label']}: {cat['description']}"
+            )
+        reply("\n".join(preset_lines + hard_lines))
+        return
+
+    use_hard_mode, raw_cat = _parse_planegame_mode(text_lower)
+    with pg.plane_game_lock:
+        was_active = bool(pg.airplane_game_state.get("active"))
+        if was_active:
+            round_no = int(pg.airplane_game_state.get("current_round", 1))
+            total = int(pg.airplane_game_state.get("total_rounds", 10))
+            active_cat = pg.airplane_game_state.get("category_key", "unknown")
+            active_label = (
+                pg.PLANE_GAME_CATEGORIES.get(active_cat, {}).get("label")
+                or pg.PRESET_CATEGORY_LABELS.get(active_cat)
+                or active_cat
+            )
+            reply(
+                f"A plane game is already active ({active_label}, round {round_no}/{total}). "
+                f"Use {cmd_prefix}refreshplanegame to restart."
+            )
+            return
+
+    threading.Thread(
+        target=_start_plane_game,
+        kwargs={"use_hard_mode": use_hard_mode, "raw_cat": raw_cat},
+        daemon=True,
+    ).start()
+
+
+def _on_refresh_planegame() -> None:
+    text_lower = str(text or "").strip().lower()
+    cmd_prefix = str(commandPrefix or "")
+    sender_name = str(sender or "")
+    sender_id = str(userId or "")
+    if not _is_admin_allowed():
+        _reply_with_ping(f"Only admins can use {cmd_prefix}refreshplanegame", sender_name, sender_id)
+        return
+
+    use_hard_mode, raw_cat = _parse_planegame_mode(text_lower)
+    with pg.plane_game_lock:
+        was_active = bool(pg.airplane_game_state.get("active"))
+    refresh_suffix = " Previous game canceled." if was_active else ""
+
+    threading.Thread(
+        target=_start_plane_game,
+        kwargs={
+            "use_hard_mode": use_hard_mode,
+            "raw_cat": raw_cat,
+            "refresh_suffix": refresh_suffix,
+            "refresh_mode": True,
+        },
+        daemon=True,
+    ).start()
+
+
+def _on_gungame() -> None:
+    cmd_prefix = str(commandPrefix or "")
+    sender_name = str(sender or "")
+    sender_id = str(userId or "")
+    if not _is_admin_allowed():
+        _reply_with_ping(f"Only admins can use {cmd_prefix}gungame", sender_name, sender_id)
+        return
+
+    with gg.gun_game_lock:
+        was_active = bool(gg.gun_game_state.get("active"))
+        if was_active:
+            round_no = int(gg.gun_game_state.get("current_round", 1))
+            total = int(gg.gun_game_state.get("total_rounds", 10))
+            reply(
+                f"A gun game is already active (round {round_no}/{total}). "
+                f"Use {cmd_prefix}refreshgungame to restart."
+            )
+            return
+
+    threading.Thread(target=_start_gun_game, daemon=True).start()
+
+
+def _on_refresh_gungame() -> None:
+    cmd_prefix = str(commandPrefix or "")
+    sender_name = str(sender or "")
+    sender_id = str(userId or "")
+    if not _is_admin_allowed():
+        _reply_with_ping(f"Only admins can use {cmd_prefix}refreshgungame", sender_name, sender_id)
+        return
+
+    with gg.gun_game_lock:
+        was_active = bool(gg.gun_game_state.get("active"))
+    refresh_suffix = " Previous gun game canceled." if was_active else ""
+
+    threading.Thread(
+        target=_start_gun_game,
+        kwargs={"refresh_suffix": refresh_suffix, "refresh_mode": True},
+        daemon=True,
+    ).start()
+
+
+def _route_guess() -> bool:
+    incoming_text = str(text or "").strip()
+    if not incoming_text:
+        return False
+    if incoming_text.startswith(str(commandPrefix or "")):
+        return False
+    if _handle_plane_guess(incoming_text):
+        return True
+    if _handle_gun_guess(incoming_text):
+        return True
+    return False
+
+
+hear("planegame") -cmd {
+    _on_planegame()
+}
+
+hear("refreshplanegame") -cmd {
+    _on_refresh_planegame()
+}
+
+hear("gungame") -cmd {
+    _on_gungame()
+}
+
+hear("refreshgungame") -cmd {
+    _on_refresh_gungame()
+}
+
+hear("") {
+    if not _route_guess() {
+        passThrough()
+    }
+}

@@ -1,0 +1,31 @@
+admins: #this is what gets called when @admins is called. this is only going to be the list of active admins on the groupchat, no clanker exclusive ones.
+  - '124131947' # !KingFifer40!
+  - '119189324' # The Screaming Dog
+  - '113506225' # NUTELLA wafer
+  - '133423307' # ellabee
+  - '131780448' # Big bro
+  - '128545243' # E.H.W. of the U.H.E
+  - '122977160' # Floppy Frogg
+  - '135922616' # pickle sophie
+  - '122782552' # sophie :þ (sigh)
+  - '124068433' # syrup cat
+  - '85166615'  # That one guy
+  - '117776217' # Genuine Somewhat
+  - '114066399' # The Left Kidney
+  - '124523409' # Gunther
+  - '117334540' # La-Leo
+  - '135452807' # Pickle
+  - '141527714' # LOCKED IN
+  - '128293388' # RaskAttack
+
+devs: #this is what gets called when @devs is called. this is only going to be the list of active developers on the groupchat.
+  - '117776217' # Genuine Somewhat
+  - '128293388' # RaskAttack
+  - '114066399' # The Left Kidney
+  - '124523409' # The Screaming Dog
+  - '124131947' # !KingFifer40!
+
+test: #this is what gets called when @test is called. THIS ONLY WORKS WITH GENUINE SOMEWHAT'S INTERACTIVE TESTER
+  - admin_test_123
+  - dev_test_456
+

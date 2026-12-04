@@ -9,19 +9,23 @@ the two to detect addons that are outdated, missing, or local-only.
 from __future__ import annotations
 
 import hashlib
-import json
+import re
+import shutil
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 MANIFEST_VERSION = 1
-DEFAULT_MANIFEST_URL = (
-    "https://raw.githubusercontent.com/GenuineSomewhat/ClankerGuy-Addons/main/manifest.json"
+DEFAULT_RAW_BASE_URL = (
+    "https://raw.githubusercontent.com/GenuineSomewhat/ClankerGuy-Addons/main"
 )
+DEFAULT_MANIFEST_URL = f"{DEFAULT_RAW_BASE_URL}/manifest.json"
 
 _IGNORED_DIR_NAMES = {"__pycache__", ".git"}
 _IGNORED_SUFFIXES = {".pyc", ".pyo"}
 _LOOSE_ADDON_SUFFIXES = {".py", ".cga"}
+_SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]*$")
 
 
 def _iter_bundle_files(bundle_dir: Path) -> List[Path]:
@@ -77,12 +81,62 @@ def compute_addon_digests(addons_dir: str | Path) -> Dict[str, str]:
     return digests
 
 
+def _manifest_entry(addons_dir: Path, name: str) -> Optional[Dict[str, Any]]:
+    """Build the manifest entry (digest + per-file hashes) for one addon."""
+    entry_path = addons_dir / name
+    if entry_path.is_dir():
+        files = _iter_bundle_files(entry_path)
+        if not files:
+            return None
+        base, kind = entry_path, "bundle"
+    elif entry_path.is_file():
+        files, base, kind = [entry_path], addons_dir, "file"
+    else:
+        return None
+
+    file_entries = []
+    for path in files:
+        data = path.read_bytes()
+        file_entries.append(
+            {
+                "path": path.relative_to(base).as_posix(),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "size": len(data),
+            }
+        )
+    return {"type": kind, "digest": _digest_files(base, files), "files": file_entries}
+
+
 def build_manifest(addons_dir: str | Path) -> Dict[str, Any]:
     """Build the manifest payload the mirror repo publishes as manifest.json."""
-    return {
-        "manifest_version": MANIFEST_VERSION,
-        "addons": {name: {"digest": digest} for name, digest in compute_addon_digests(addons_dir).items()},
-    }
+    root = Path(addons_dir)
+    addons: Dict[str, Any] = {}
+    for name in compute_addon_digests(root):
+        entry = _manifest_entry(root, name)
+        if entry is not None:
+            addons[name] = entry
+    return {"manifest_version": MANIFEST_VERSION, "addons": addons}
+
+
+def resolve_addon_name(name: str, available: Any) -> Optional[str]:
+    """Match ``name`` against known addon names, case-insensitively.
+
+    Accepts the exact name, or the name without its ``.addon``/file suffix
+    (e.g. ``eightball`` -> ``eightball.addon`` or ``eightball.cga``).
+    """
+    wanted = (name or "").strip().lower()
+    if not wanted:
+        return None
+    candidates = list(available)
+    for candidate in candidates:
+        if candidate.lower() == wanted:
+            return candidate
+    for candidate in candidates:
+        stem = candidate.lower()
+        for suffix in (".addon", ".cga", ".py"):
+            if stem.endswith(suffix) and stem[: -len(suffix)] == wanted:
+                return candidate
+    return None
 
 
 @dataclass
@@ -126,11 +180,17 @@ def compare_manifests(local: Dict[str, str], remote: Dict[str, str]) -> UpdateRe
 
 
 class AddonUpdateChecker:
-    """Checks the mirror repo's manifest for addon updates."""
+    """Checks the mirror repo's manifest for addon updates and installs them."""
 
-    def __init__(self, addons_dir: str | Path, manifest_url: str = DEFAULT_MANIFEST_URL) -> None:
+    def __init__(
+        self,
+        addons_dir: str | Path,
+        manifest_url: str = DEFAULT_MANIFEST_URL,
+        raw_base_url: str = DEFAULT_RAW_BASE_URL,
+    ) -> None:
         self.addons_dir = Path(addons_dir)
         self.manifest_url = manifest_url
+        self.raw_base_url = raw_base_url.rstrip("/")
 
     def fetch_remote_manifest(self, timeout: float = 10.0) -> Dict[str, Any]:
         import requests
@@ -151,6 +211,133 @@ class AddonUpdateChecker:
         }
         local = compute_addon_digests(self.addons_dir)
         return compare_manifests(local, remote)
+
+    # -- install / uninstall / info -------------------------------------
+
+    def _validate_names(self, addon_name: str, rel_paths: List[str]) -> None:
+        if not _SAFE_NAME_RE.match(addon_name):
+            raise ValueError(f"Unsafe addon name '{addon_name}'")
+        for rel in rel_paths:
+            parts = Path(rel).parts
+            if not parts or rel.startswith(("/", "\\")) or any(p in {"..", ""} for p in parts):
+                raise ValueError(f"Unsafe file path '{rel}' in manifest entry for '{addon_name}'")
+
+    def _fetch_file(self, url: str, timeout: float) -> bytes:
+        import requests
+
+        response = requests.get(url, timeout=timeout)
+        response.raise_for_status()
+        return response.content
+
+    def install(self, name: str, timeout: float = 30.0) -> str:
+        """Download an addon from the mirror and install/replace it locally.
+
+        Returns the resolved addon name. Every file is verified against the
+        manifest's sha256 before anything existing is replaced.
+        """
+        manifest = self.fetch_remote_manifest(timeout=timeout)
+        addons = manifest.get("addons") or {}
+        resolved = resolve_addon_name(name, addons)
+        if not resolved:
+            raise ValueError(f"Addon '{name}' was not found on the mirror")
+
+        entry = addons[resolved] or {}
+        files = entry.get("files") or []
+        if not files:
+            raise ValueError(
+                f"Mirror manifest has no file list for '{resolved}' (regenerate manifest.json)"
+            )
+        kind = entry.get("type") or "bundle"
+        rel_paths = [str(f.get("path") or "") for f in files]
+        self._validate_names(resolved, rel_paths)
+
+        downloaded: List[tuple[str, bytes]] = []
+        for file_info in files:
+            rel = str(file_info["path"])
+            if kind == "bundle":
+                url = f"{self.raw_base_url}/addons/{resolved}/{rel}"
+            else:
+                url = f"{self.raw_base_url}/addons/{rel}"
+            data = self._fetch_file(url, timeout)
+            expected = str(file_info.get("sha256") or "")
+            actual = hashlib.sha256(data).hexdigest()
+            if expected and actual != expected:
+                raise ValueError(f"Checksum mismatch for '{resolved}/{rel}' (download corrupted?)")
+            downloaded.append((rel, data))
+
+        self.addons_dir.mkdir(parents=True, exist_ok=True)
+        target = self.addons_dir / resolved
+        if kind == "bundle":
+            staging = Path(tempfile.mkdtemp(prefix=f".{resolved}.", dir=self.addons_dir))
+            try:
+                for rel, data in downloaded:
+                    dest = staging / rel
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(data)
+                if target.exists():
+                    shutil.rmtree(target)
+                staging.rename(target)
+            except Exception:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+        else:
+            tmp = target.with_name(target.name + ".tmp-download")
+            tmp.write_bytes(downloaded[0][1])
+            tmp.replace(target)
+        return resolved
+
+    def uninstall(self, name: str) -> str:
+        """Remove a locally installed addon (bundle dir or loose file)."""
+        local = compute_addon_digests(self.addons_dir)
+        resolved = resolve_addon_name(name, local)
+        if not resolved:
+            raise ValueError(f"Addon '{name}' is not installed")
+        self._validate_names(resolved, [])
+        target = (self.addons_dir / resolved).resolve()
+        if self.addons_dir.resolve() not in target.parents:
+            raise ValueError(f"Refusing to remove '{resolved}': outside the addons directory")
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+        return resolved
+
+    def info(self, name: str, timeout: float = 10.0) -> Dict[str, Any]:
+        """Describe one addon: install state and how it compares to the mirror."""
+        remote_addons: Dict[str, Any] = {}
+        remote_error: Optional[str] = None
+        try:
+            remote_addons = self.fetch_remote_manifest(timeout=timeout).get("addons") or {}
+        except Exception as exc:
+            remote_error = str(exc)
+
+        local = compute_addon_digests(self.addons_dir)
+        resolved = resolve_addon_name(name, local) or resolve_addon_name(name, remote_addons)
+        if not resolved:
+            raise ValueError(f"Addon '{name}' was not found locally or on the mirror")
+
+        local_digest = local.get(resolved)
+        remote_entry = remote_addons.get(resolved) or {}
+        remote_digest = remote_entry.get("digest")
+
+        if local_digest and remote_digest:
+            status = "up to date" if local_digest == remote_digest else "update available"
+        elif local_digest:
+            status = "local only (not on mirror)" if not remote_error else "installed (mirror unreachable)"
+        else:
+            status = "not installed (available on mirror)"
+
+        remote_files = remote_entry.get("files") or []
+        return {
+            "name": resolved,
+            "installed": local_digest is not None,
+            "status": status,
+            "local_digest": local_digest,
+            "remote_digest": remote_digest,
+            "remote_file_count": len(remote_files) or None,
+            "remote_size": sum(int(f.get("size") or 0) for f in remote_files) or None,
+            "remote_error": remote_error,
+        }
 
 
 def check_for_addon_updates(

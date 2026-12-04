@@ -1,25 +1,141 @@
 {
   "addons": {
     "akinator.addon": {
-      "digest": "ca67d0eb3fd9ba09a372b76489c12b91dc59ffaa654f339d9cdcb619a2bd8bcc"
+      "digest": "ca67d0eb3fd9ba09a372b76489c12b91dc59ffaa654f339d9cdcb619a2bd8bcc",
+      "files": [
+        {
+          "path": "addon.yaml",
+          "sha256": "250997c65a6f5eb99d27402750d1fd528f03e34cd52622cf3078d782c905a852",
+          "size": 370
+        },
+        {
+          "path": "akinator.cga",
+          "sha256": "6830a8c76b558febe080a0a5d1b80bec2e7282ca111e8a27615f0fb2a39c0082",
+          "size": 6264
+        },
+        {
+          "path": "requirements.txt",
+          "sha256": "efcd76894020077a90f44a94f3b03a242d6a483864a81e21433687fbc65730a2",
+          "size": 15
+        }
+      ],
+      "type": "bundle"
     },
     "custom_mentions.addon": {
-      "digest": "7cc59b256538e5b44df53e8b9f2d1febc153fe6872e62b7c5c48a7151bad785d"
+      "digest": "7cc59b256538e5b44df53e8b9f2d1febc153fe6872e62b7c5c48a7151bad785d",
+      "files": [
+        {
+          "path": "addon.yaml",
+          "sha256": "9823266e63102261f050b6ddf2670ac29998b497111f599e86e0a7f55be28352",
+          "size": 246
+        },
+        {
+          "path": "custom_mentions.cga",
+          "sha256": "dfee6ee6e9472317e149d9d63715d990cef4cd7598d75a718a5dd02fe41192da",
+          "size": 3483
+        },
+        {
+          "path": "mentions.yaml",
+          "sha256": "f6fe93e0425618090fee2796e153dd9b8e2e73b6b0563e7608e4eeb1a9e4e065",
+          "size": 1149
+        },
+        {
+          "path": "requirements.txt",
+          "sha256": "9422a2a18259ee2defb285692abb096708c31962f2a63c6a3f548a2ccd1401dc",
+          "size": 6
+        }
+      ],
+      "type": "bundle"
     },
     "eightball.addon": {
-      "digest": "76c83693408552f675a81660e5e58a808b4031384cab3aa451cad568d4b63522"
+      "digest": "76c83693408552f675a81660e5e58a808b4031384cab3aa451cad568d4b63522",
+      "files": [
+        {
+          "path": "addon.yaml",
+          "sha256": "9e2ecff7071927116571f0735e1cbf1a6963192b176480d8077c57c743e88feb",
+          "size": 142
+        },
+        {
+          "path": "eightball.cga",
+          "sha256": "10cc5dd969f5e84c3eed2cfed05ee0238773ad3d55dcb189a7e943c19d82cca1",
+          "size": 766
+        }
+      ],
+      "type": "bundle"
     },
     "expressive_guy.addon": {
-      "digest": "a6f2466bf87594687417208125e483de37bfbb30048eaa6189afeb2ff8436053"
+      "digest": "a6f2466bf87594687417208125e483de37bfbb30048eaa6189afeb2ff8436053",
+      "files": [
+        {
+          "path": "addon.yaml",
+          "sha256": "6f74621b0bff85bc23ad84b81af9c9964cba7d90c0c5606a11d1fa0cb3f29876",
+          "size": 378
+        },
+        {
+          "path": "expressive_guy.cga",
+          "sha256": "7dfeb68175b6f955e761bd44b7cc46300eb634f99fb2715f8c2dc09179014ee4",
+          "size": 4661
+        },
+        {
+          "path": "settings.yaml",
+          "sha256": "057f6ed5dd2ae84efa2f689c1de1f5d6f90674b4b07b803e29fbd3d9041e3874",
+          "size": 22
+        }
+      ],
+      "type": "bundle"
     },
     "game_modes.addon": {
-      "digest": "9aaba1ee8e1c6bb8364dcf8eda7ab3dc414043f2bd0cfb823e9f4f2bf60d3558"
+      "digest": "9aaba1ee8e1c6bb8364dcf8eda7ab3dc414043f2bd0cfb823e9f4f2bf60d3558",
+      "files": [
+        {
+          "path": "addon.yaml",
+          "sha256": "af3c78bd3f2c70726839892ae8f227b5f71cf187151aaa51869d31baa6e03529",
+          "size": 63
+        },
+        {
+          "path": "game_modes.cga",
+          "sha256": "dade666c5dcdb7389aaaed434b99ac2e1a84d36ebc9f6f46d7a4356271a22e8e",
+          "size": 22050
+        }
+      ],
+      "type": "bundle"
     },
     "newsletters.addon": {
-      "digest": "d072c29da5a4d8c5885ba8888ea9828fba4f535ed441c53f4afb3acb3ac637f7"
+      "digest": "d072c29da5a4d8c5885ba8888ea9828fba4f535ed441c53f4afb3acb3ac637f7",
+      "files": [
+        {
+          "path": "addon.yaml",
+          "sha256": "2b8912c020c5612a33c094dfae9c59b942b9c19efb209badbac11da90bfbdc2b",
+          "size": 548
+        },
+        {
+          "path": "newsletters.cga",
+          "sha256": "656bd1c27943d6a091fa812d22b92c36f790c3483319ae6b74c1fbfd3312be72",
+          "size": 11820
+        }
+      ],
+      "type": "bundle"
     },
     "testaddon.addon": {
-      "digest": "bb42ed048e3daec623be490ce734024f71fd58c9ad5cf27c8d21e1998ad4b146"
+      "digest": "bb42ed048e3daec623be490ce734024f71fd58c9ad5cf27c8d21e1998ad4b146",
+      "files": [
+        {
+          "path": "addon.yaml",
+          "sha256": "664c7e667f0b046f81a2de1958679e2def73c3aae6d391a62d37540f5f9e91b9",
+          "size": 89
+        },
+        {
+          "path": "requirements.txt",
+          "sha256": "564d8415549931878e7f7020c83de33a2c6c9d96e194ed24a69c46c560ff4787",
+          "size": 42
+        },
+        {
+          "path": "testaddon.cga",
+          "sha256": "fa136a6a0218ab8c47461fca4a53be2388a5494af135ff5e11bf5f49636bd839",
+          "size": 165
+        }
+      ],
+      "type": "bundle"
     }
   },
   "manifest_version": 1

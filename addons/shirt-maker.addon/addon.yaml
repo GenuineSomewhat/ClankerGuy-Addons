@@ -1,0 +1,7 @@
+ADDON_NAME: Shirt Maker
+ADDON_PREFIX: shirt
+MAIN_FILE: shirt_maker.cga
+TRUSTED: true
+HELP_CATEGORY: fun
+HELP_COMMANDS:
+  '!shirt <text> -k|r [<text> -k|r] [<text> -k|r]': Make a shirt with up to three lines; -k is black and -r is red.

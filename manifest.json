@@ -116,6 +116,32 @@
       ],
       "type": "bundle"
     },
+    "shirt-maker.addon": {
+      "digest": "2db147c5ab985475ebed547b83e4ac1e065a3dc2a5ae2d44b8feefcefda9c83f",
+      "files": [
+        {
+          "path": "addon.yaml",
+          "sha256": "c63692ef40e5d09f8308336b425d69b83353867fddc4a534c0cc150fbc192731",
+          "size": 235
+        },
+        {
+          "path": "base.png",
+          "sha256": "f75be36a4fab9f7b1b528fb32c48e30823afd48e308a368ec0e11852ab3bf812",
+          "size": 39409
+        },
+        {
+          "path": "requirements.txt",
+          "sha256": "97a6936c3970450c0e5e7c1718ee3a7354cb20e5e6da77ef2f34803603d82fe1",
+          "size": 15
+        },
+        {
+          "path": "shirt_maker.cga",
+          "sha256": "90eff14f181e6e7819de71c8a61ae9fe38422fdfe9e92f46e34440a85d27d1ce",
+          "size": 2949
+        }
+      ],
+      "type": "bundle"
+    },
     "testaddon.addon": {
       "digest": "bb42ed048e3daec623be490ce734024f71fd58c9ad5cf27c8d21e1998ad4b146",
       "files": [

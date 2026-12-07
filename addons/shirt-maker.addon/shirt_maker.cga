@@ -1,0 +1,88 @@
+"""Render up to three colored lines on the shirt template."""
+
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from PIL import Image, ImageDraw, ImageFont
+
+_BASE = Path(__file__).with_name("base.png")
+_OUTPUT_DIR = Path(__file__).resolve().parents[2] / "storage" / "shirt-maker"
+_COLORS = {"-k": (0, 0, 0), "-r": (255, 0, 0)}
+
+
+def _parse_lines(arguments):
+    lines = []
+    words = []
+    for word in arguments.split():
+        if word in _COLORS:
+            if not words or len(lines) == 3:
+                raise ValueError("Each color flag must follow one line of text, with at most three lines.")
+            lines.append((" ".join(words), _COLORS[word]))
+            words = []
+        else:
+            words.append(word)
+    if words or not lines:
+        raise ValueError("Each line must end with -k (black) or -r (red).")
+    return lines
+
+
+def _render_shirt(lines):
+    with Image.open(_BASE) as base:
+        image = base.convert("RGB")
+    draw = ImageDraw.Draw(image)
+    width, height = image.size
+    max_width = width * 0.44
+    max_height = height * 0.07
+    min_size = max(1, round(height * 0.018))
+    max_size = max(min_size, round(height * 0.07))
+    stroke_width = max(1, round(height * 0.003))
+    font = None
+    for size in range(max_size, min_size - 1, -1):
+        candidate = ImageFont.load_default(size=size)
+        boxes = [
+            draw.textbbox((0, 0), text, font=candidate, stroke_width=stroke_width)
+            for text, _ in lines
+        ]
+        if all(right - left <= max_width and bottom - top <= max_height
+               for left, top, right, bottom in boxes):
+            font = candidate
+            break
+    if font is None:
+        raise ValueError("The text is too long to fit on the shirt.")
+    spacing = height * 0.095
+    start_y = height * 0.39 - spacing * (len(lines) - 1) / 2
+    for index, (text, color) in enumerate(lines):
+        draw.text(
+            (width / 2, start_y + spacing * index), text, font=font, fill=color,
+            anchor="mm", stroke_width=stroke_width, stroke_fill=color,
+        )
+    return image
+
+
+def _handle_shirt(arguments, send_reply, prefix):
+    try:
+        lines = _parse_lines(arguments)
+    except ValueError as error:
+        send_reply(f"{error} Use {prefix}shirt <text> -k|r (up to three lines).")
+        return
+    if not _BASE.is_file():
+        send_reply("Shirt Maker is missing its base.png template.")
+        return
+    try:
+        image = _render_shirt(lines)
+    except ValueError as error:
+        send_reply(str(error))
+        return
+    _OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(suffix=".png", dir=_OUTPUT_DIR, delete=False) as file:
+        path = Path(file.name)
+    try:
+        image.save(path, format="PNG")
+        send_reply("Shirt Maker", str(path))
+    finally:
+        path.unlink(missing_ok=True)
+
+
+hear("shirt") -cmd {
+    _handle_shirt(args, reply, commandPrefix)
+}

@@ -2,12 +2,30 @@
 
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from unicodedata import bidirectional
 
-from PIL import Image, ImageDraw, ImageFont
+from fontTools.ttLib import TTFont
+from PIL import Image, ImageDraw, ImageFont, features
+import regex
 
 _BASE = Path(__file__).with_name("base.png")
 _OUTPUT_DIR = Path(__file__).resolve().parents[2] / "storage" / "shirt-maker"
 _COLORS = {"-k": (0, 0, 0), "-r": (255, 0, 0)}
+_FONT_DIR = Path(__file__).with_name("fonts")
+_FONT_FILES = (
+    "Lexend-VariableFont_wght.ttf", "DejaVuSans-Bold.ttf", "FreeSerif.ttf",
+    "DroidSansFallbackFull.ttf", "NotoColorEmoji.ttf",
+)
+_EMOJI = len(_FONT_FILES) - 1
+_FONT_SIZE = 109
+_FONTS = [ImageFont.truetype(_FONT_DIR / name, _FONT_SIZE) for name in _FONT_FILES]
+_FONTS[0].set_variation_by_name("Bold")
+_COVERAGE = []
+for _name in _FONT_FILES:
+    with TTFont(_FONT_DIR / _name, lazy=True) as _font:
+        _COVERAGE.append(set(_font.getBestCmap()))
+if not features.check("raqm"):
+    raise RuntimeError("Shirt Maker requires Pillow with libraqm for Unicode text shaping")
 
 
 def _parse_lines(arguments):
@@ -26,37 +44,79 @@ def _parse_lines(arguments):
     return lines
 
 
-def _render_shirt(lines):
-    with Image.open(_BASE) as base:
-        image = base.convert("RGB")
-    draw = ImageDraw.Draw(image)
-    width, height = image.size
-    max_width = width * 0.44
-    max_height = height * 0.07
-    min_size = max(1, round(height * 0.018))
-    max_size = max(min_size, round(height * 0.07))
-    stroke_width = max(1, round(height * 0.003))
-    font = None
-    for size in range(max_size, min_size - 1, -1):
-        candidate = ImageFont.load_default(size=size)
-        boxes = [
-            draw.textbbox((0, 0), text, font=candidate, stroke_width=stroke_width)
-            for text, _ in lines
-        ]
-        if all(right - left <= max_width and bottom - top <= max_height
-               for left, top, right, bottom in boxes):
-            font = candidate
-            break
-    if font is None:
+def _text_runs(text):
+    if len(text) > 500:
         raise ValueError("The text is too long to fit on the shirt.")
-    spacing = height * 0.095
-    start_y = height * 0.39 - spacing * (len(lines) - 1) / 2
-    for index, (text, color) in enumerate(lines):
+    if (
+        any(bidirectional(char) in {"R", "AL"} for char in text)
+        and not regex.search(r"\p{Emoji_Presentation}|\ufe0f|\u20e3", text)
+    ):
+        required = {ord(char) for char in text if char not in "\u200d\ufe0e\ufe0f"}
+        index = next((i for i in range(_EMOJI) if required <= _COVERAGE[i]), None)
+        if index is not None:
+            return [(index, text)]
+    runs = []
+    for cluster in regex.findall(r"\X", text):
+        emoji = bool(regex.search(r"\p{Emoji_Presentation}|\ufe0f|\u20e3", cluster))
+        required = {ord(char) for char in cluster if char not in "\u200d\ufe0e\ufe0f"}
+        candidates = [_EMOJI] if emoji else range(_EMOJI)
+        index = next((i for i in candidates if required <= _COVERAGE[i]), None)
+        if index is None:
+            raise ValueError(f"Shirt Maker cannot render: {cluster}")
+        if emoji and _FONTS[index].getlength(cluster) > _FONTS[index].getlength("😀") * 1.1:
+            raise ValueError(f"Shirt Maker cannot render this emoji sequence: {cluster}")
+        if runs and runs[-1][0] == index and not emoji:
+            runs[-1] = (index, runs[-1][1] + cluster)
+        else:
+            runs.append((index, cluster))
+    if len(runs) > 1 and any(bidirectional(char) in {"R", "AL"} for char in text):
+        raise ValueError("Shirt Maker cannot mix right-to-left text with multiple fonts on one line.")
+    return runs
+
+
+def _render_line(text, color):
+    runs = _text_runs(text)
+    positions = []
+    cursor = 0.0
+    bounds = []
+    for index, part in runs:
+        font = _FONTS[index]
+        left, top, right, bottom = font.getbbox(part, anchor="ls")
+        positions.append((cursor, index, part))
+        bounds.append((cursor + left, top, cursor + right, bottom))
+        cursor += font.getlength(part)
+    left = min(0, *(box[0] for box in bounds))
+    top = min(box[1] for box in bounds)
+    right = max(cursor, *(box[2] for box in bounds))
+    bottom = max(box[3] for box in bounds)
+    image = Image.new("RGBA", (max(1, round(right - left + 2)), max(1, round(bottom - top + 2))))
+    draw = ImageDraw.Draw(image)
+    for position, index, part in positions:
         draw.text(
-            (width / 2, start_y + spacing * index), text, font=font, fill=color,
-            anchor="mm", stroke_width=stroke_width, stroke_fill=color,
+            (position - left + 1, -top + 1), part, font=_FONTS[index],
+            fill=color, anchor="ls", embedded_color=index == _EMOJI,
         )
     return image
+
+
+def _render_shirt(lines):
+    with Image.open(_BASE) as base:
+        image = base.convert("RGBA")
+    width, height = image.size
+    rendered = [_render_line(text, color) for text, color in lines]
+    scale = min(
+        height * 0.08 / max(line.height for line in rendered),
+        width * 0.47 / max(line.width for line in rendered),
+    )
+    if _FONT_SIZE * scale < height * 0.018:
+        raise ValueError("The text is too long to fit on the shirt.")
+    spacing = height * 0.105
+    start_y = height * 0.42 - spacing * (len(lines) - 1) / 2
+    for index, line in enumerate(rendered):
+        size = (max(1, round(line.width * scale)), max(1, round(line.height * scale)))
+        line = line.resize(size, Image.Resampling.LANCZOS)
+        image.alpha_composite(line, (round((width - size[0]) / 2), round(start_y + spacing * index - size[1] / 2)))
+    return image.convert("RGB")
 
 
 def _handle_shirt(arguments, send_reply, prefix):

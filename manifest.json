@@ -22,7 +22,7 @@
       "type": "bundle"
     },
     "custom_mentions.addon": {
-      "digest": "7cc59b256538e5b44df53e8b9f2d1febc153fe6872e62b7c5c48a7151bad785d",
+      "digest": "e32bb95440f8487b8326acea0e7482430b4eee700f1a439225a44caaea89c63b",
       "files": [
         {
           "path": "addon.yaml",
@@ -36,8 +36,8 @@
         },
         {
           "path": "mentions.yaml",
-          "sha256": "f6fe93e0425618090fee2796e153dd9b8e2e73b6b0563e7608e4eeb1a9e4e065",
-          "size": 1149
+          "sha256": "f7d759e2dbd5b1aa8454cd21e565f65f9d80aa3d6f392588432cfff82b5a77ba",
+          "size": 165
         },
         {
           "path": "requirements.txt",
@@ -117,8 +117,13 @@
       "type": "bundle"
     },
     "shirt-maker.addon": {
-      "digest": "2db147c5ab985475ebed547b83e4ac1e065a3dc2a5ae2d44b8feefcefda9c83f",
+      "digest": "fba8eed2dca090f0fb999bef9d6c65508dd6c39f9680d5ad5b0339bb30a5badc",
       "files": [
+        {
+          "path": "README.md",
+          "sha256": "921537b848b117c201b2788ba125c87c94a7d5d7b802e52ee8f73cd1f62bd9a8",
+          "size": 947
+        },
         {
           "path": "addon.yaml",
           "sha256": "c63692ef40e5d09f8308336b425d69b83353867fddc4a534c0cc150fbc192731",
@@ -130,14 +135,69 @@
           "size": 39409
         },
         {
+          "path": "fonts/Apache-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "size": 11358
+        },
+        {
+          "path": "fonts/DejaVu-LICENSE.txt",
+          "sha256": "63d3ba759d12804c5b31a9d5940d855c1820d1f5999e6b0872eb1c7ff045fbc9",
+          "size": 3859
+        },
+        {
+          "path": "fonts/DejaVuSans-Bold.ttf",
+          "sha256": "a4c5bc453ca281d90ea079e596da7ae0dfeb5777497c29ec254e76d97ff6f890",
+          "size": 708920
+        },
+        {
+          "path": "fonts/Droid-LICENSE.txt",
+          "sha256": "a7a0cd6423d60c5d4895f1e5ab48dfd2f4dab6f8b20d9da6eced31e17c9774f6",
+          "size": 1255
+        },
+        {
+          "path": "fonts/DroidSansFallbackFull.ttf",
+          "sha256": "acb6440a713d880a13a21b468ba7cd43f5a2b2934972e51be791c880730777b8",
+          "size": 4033420
+        },
+        {
+          "path": "fonts/FreeFont-LICENSE.txt",
+          "sha256": "18834b9bd37876d71e37a5aa9b2e2a003bd66c52e1e3cfbbf7456a6d9b2b7a44",
+          "size": 4625
+        },
+        {
+          "path": "fonts/FreeSerif.ttf",
+          "sha256": "c1dd2270ff624d66a7f1cd23075b5ce05a662f560be06a70a9599065ce008355",
+          "size": 3686360
+        },
+        {
+          "path": "fonts/GPL-3.txt",
+          "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+          "size": 35149
+        },
+        {
+          "path": "fonts/Lexend-VariableFont_wght.ttf",
+          "sha256": "91342a7f7da58a6bc398057da404b563d8890cc755ab312718a7cea515c09232",
+          "size": 174528
+        },
+        {
+          "path": "fonts/NotoColorEmoji.ttf",
+          "sha256": "dac5c27651082d6c53dab5081f50d2022ddf6877d730fa919cf6a4fc2af22de0",
+          "size": 11260748
+        },
+        {
+          "path": "fonts/NotoEmoji-LICENSE.txt",
+          "sha256": "3720722d2046accb40e1696f096b57c658b0b47d74031b3d114cf7545b840b3c",
+          "size": 5087
+        },
+        {
           "path": "requirements.txt",
-          "sha256": "97a6936c3970450c0e5e7c1718ee3a7354cb20e5e6da77ef2f34803603d82fe1",
-          "size": 15
+          "sha256": "ef00e0614447406add8b9c7e54c101d987a271800130780a1e6bfc5f9423184c",
+          "size": 31
         },
         {
           "path": "shirt_maker.cga",
-          "sha256": "90eff14f181e6e7819de71c8a61ae9fe38422fdfe9e92f46e34440a85d27d1ce",
-          "size": 2949
+          "sha256": "b644b987153936f106c6b5ca3a47f9849f7c766a3de6c2bc3f23f1417741ee72",
+          "size": 5798
         }
       ],
       "type": "bundle"

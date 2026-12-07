@@ -55,7 +55,7 @@ def test_sends_centered_colored_shirt(shirt_bot, arguments, expected_lines):
         box = difference.getbbox()
         assert box is not None
         assert 120 <= box[0] < box[2] <= 336
-        assert 100 <= box[1] < box[3] <= 240
+        assert 100 <= box[1] < box[3] <= 260
         colors = {color for _, color in output.convert("RGB").getcolors(output.width * output.height)}
         assert (0, 0, 0) in colors
         assert ((255, 0, 0) in colors) == ("-r" in arguments)
@@ -80,6 +80,87 @@ def test_text_is_bolder_than_regular_font(shirt_bot, flag, color):
         rendered_colors = dict((pixel, count) for count, pixel in output.getcolors(output.width * output.height))
     regular_colors = dict((pixel, count) for count, pixel in regular.getcolors(regular.width * regular.height))
     assert rendered_colors.get(color, 0) > regular_colors.get(color, 0)
+
+
+def test_ordinary_text_uses_bold_lexend(shirt_bot, monkeypatch):
+    manager, replies, _, addon = shirt_bot
+    drawn_fonts = []
+    original = ImageDraw.ImageDraw.text
+
+    def capture(draw, xy, text, *args, **kwargs):
+        if text == "HELLO":
+            drawn_fonts.append(kwargs["font"])
+        return original(draw, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", capture)
+    send(manager, "HELLO -k")
+    assert replies == ["Shirt Maker"]
+    expected = ImageFont.truetype(addon / "fonts" / "Lexend-VariableFont_wght.ttf", 109)
+    regular_width = expected.getlength("HELLO")
+    expected.set_variation_by_name("Bold")
+    assert len(drawn_fonts) == 1
+    assert drawn_fonts[0].getname()[0] == expected.getname()[0]
+    assert drawn_fonts[0].getlength("HELLO") == expected.getlength("HELLO")
+    assert drawn_fonts[0].getlength("HELLO") != regular_width
+
+
+@pytest.mark.parametrize("text", ["𝑨𝒜𝙗", "A\u0332B", "漢字", "العربية", "مرحبا بالعالم"])
+def test_unicode_text_renders_without_missing_glyphs(shirt_bot, text):
+    manager, replies, images, addon = shirt_bot
+    send(manager, f"{text} -k")
+    assert replies == ["Shirt Maker"]
+    with Image.open(BytesIO(images[0])) as output, Image.open(addon / "base.png") as base:
+        assert ImageChops.difference(output.convert("RGB"), base.convert("RGB")).getbbox()
+
+
+@pytest.mark.parametrize("emoji", ["😀", "👍🏽", "👨‍👩‍👧‍👦", "🇺🇸", "1️⃣"])
+def test_color_emoji_and_unicode_can_be_mixed(shirt_bot, emoji):
+    manager, replies, images, _ = shirt_bot
+    send(manager, f"Hello 𝒜 {emoji} -k")
+    assert replies == ["Shirt Maker"]
+    with Image.open(BytesIO(images[0])) as image:
+        colors = image.convert("RGB").getcolors(image.width * image.height)
+        if emoji == "😀":
+            assert any(max(rgb) - min(rgb) > 40 and count > 1 for count, rgb in colors)
+
+
+def test_styled_letters_render_as_different_glyphs(shirt_bot):
+    manager, replies, images, _ = shirt_bot
+    send(manager, "𝑨 -k")
+    send(manager, "𝒜 -k")
+    assert replies == ["Shirt Maker", "Shirt Maker"]
+    with Image.open(BytesIO(images[0])) as first, Image.open(BytesIO(images[1])) as second:
+        assert ImageChops.difference(first, second).getbbox()
+
+
+def test_combining_underline_is_visible(shirt_bot):
+    manager, replies, images, _ = shirt_bot
+    send(manager, "A -k")
+    send(manager, "A\u0332 -k")
+    assert replies == ["Shirt Maker", "Shirt Maker"]
+    with Image.open(BytesIO(images[0])) as first, Image.open(BytesIO(images[1])) as second:
+        assert ImageChops.difference(first, second).getbbox()
+
+
+def test_unsupported_emoji_sequence_is_reported(shirt_bot):
+    manager, replies, images, _ = shirt_bot
+    send(manager, "😀‍🚀 -k")
+    assert "cannot render this emoji sequence" in replies[-1]
+    assert not images
+
+
+def test_unsupported_character_is_reported(shirt_bot):
+    manager, replies, images, _ = shirt_bot
+    send(manager, "hello \U0010ffff -k")
+    assert "cannot render" in replies[-1]
+    assert not images
+
+
+def test_rtl_with_mixed_fonts_is_reported(shirt_bot):
+    manager, replies, images, _ = shirt_bot
+    send(manager, "العربية 😀 -k")
+    assert "right-to-left" in replies[-1]
+    assert not images
 
 
 @pytest.mark.parametrize("arguments", [
